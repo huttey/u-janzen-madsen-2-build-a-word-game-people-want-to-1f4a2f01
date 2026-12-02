@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chainbreak — Word Chain Blitz</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f181f; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #eef1f5; }
+  #app { height: 100vh; display: flex; flex-direction: column; }
+  /* Read aloud, never shown: the status line screen readers announce. */
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* HUD: score, chain, multiplier, timer, letters, best word, wilds, breaks. */
+  #hud { display: flex; align-items: center; gap: 14px; padding: 6px 16px; background: #16222e; border-bottom: 2px solid #2c3f52; }
+  .logo { font-size: 26px; font-weight: 800; letter-spacing: 1px; color: #f2c94c; white-space: nowrap; }
+  .logo span { display: block; font-size: 9px; letter-spacing: 3px; color: #93a1b3; }
+  .stat { text-align: center; min-width: 62px; }
+  .stat label { display: block; font-size: 9px; letter-spacing: 2px; color: #93a1b3; }
+  .stat b { font-size: 22px; }
+  .stat.timer { flex: 1; min-width: 180px; text-align: left; }
+  .timerbar { height: 12px; background: #0f181f; border: 1px solid #2c3f52; border-radius: 6px; overflow: hidden; }
+  #timer-fill { height: 100%; width: 100%; background: #4ade80; }
+  #timer-fill.low { background: #e5534b; }
+
+  #main { flex: 1; display: flex; min-height: 0; }
+  #board { flex: 1; position: relative; padding: 8px 18px; display: flex; flex-direction: column; gap: 6px; }
+  #next-rule { font-size: 17px; font-weight: 700; letter-spacing: 1px; color: #f2c94c; }
+  #next-rule.break-armed { color: #ff9f43; }
+  #word-display { display: flex; gap: 6px; min-height: 52px; align-items: center; }
+  .word-letter { width: 44px; height: 52px; line-height: 52px; text-align: center; font-size: 30px; font-weight: 800; background: #24384c; border: 2px solid #2c3f52; border-radius: 6px; cursor: pointer; position: relative; }
+  .word-letter.wild { border-color: #b388ff; color: #d6c2ff; }
+  .wild-mark { position: absolute; right: 2px; top: -14px; font-size: 12px; color: #b388ff; }
+  .word-empty { color: #93a1b3; font-size: 15px; }
+  #feedback { min-height: 34px; line-height: 34px; padding: 0 12px; border-radius: 6px; font-size: 17px; font-weight: 700; }
+  #feedback.ok { background: #12351f; color: #4ade80; }
+  #feedback.err { background: #3d1713; color: #ff8a80; }
+  #feedback.info { background: #1b2836; color: #93a1b3; }
+  #rack { display: flex; gap: 8px; }
+  .tile { width: 56px; height: 64px; background: #24384c; border: 2px solid #2c3f52; border-radius: 8px; cursor: pointer; position: relative; text-align: center; }
+  .tile .letter { display: block; font-size: 32px; font-weight: 800; line-height: 48px; }
+  .tile .value { position: absolute; right: 5px; bottom: 2px; font-size: 11px; color: #93a1b3; }
+  .tile.wild { border-color: #b388ff; }
+  .tile.wild .letter { color: #d6c2ff; }
+  .tile.used { opacity: 0.25; cursor: default; }
+  #controls { display: flex; gap: 10px; align-items: center; }
+  #controls button { font: inherit; font-size: 15px; font-weight: 700; padding: 8px 16px; border-radius: 6px; border: 2px solid #2c3f52; background: #24384c; color: #eef1f5; cursor: pointer; }
+  #controls button:disabled { opacity: 0.4; cursor: default; }
+  #btn-submit { background: #f2c94c; border-color: #f2c94c; color: #16222e; }
+  .hint { font-size: 13px; color: #93a1b3; }
+
+  /* Sidebar: how to play + chain history. Compact, so the history stays in frame. */
+  #side { width: 400px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; background: #131e28; border-left: 2px solid #2c3f52; }
+  .panel { background: #1b2836; border: 1px solid #2c3f52; border-radius: 8px; padding: 8px 10px; }
+  .panel h2 { margin: 0 0 4px; font-size: 13px; letter-spacing: 2px; color: #f2c94c; }
+  .panel ol { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.35; }
+  .panel ol li { margin-bottom: 1px; }
+  .panel .legend { margin: 5px 0 0; font-size: 11.5px; color: #93a1b3; line-height: 1.35; }
+  #history-panel { flex: 1; min-height: 0; overflow: hidden; }
+  #history { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.4; }
+  #history li { border-bottom: 1px solid #24384c; padding: 2px 0; }
+  .history-empty { color: #93a1b3; }
+  .history-link { color: #93a1b3; }
+  .history-points { color: #4ade80; font-weight: 700; }
+
+  /* Title panel flows at the top of the board on the title screen, so the rack, the
+     feedback banner and the controls stay visible below it. The end panel overlays. */
+  #title-panel { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: #131e28; border: 1px solid #2c3f52; border-radius: 8px; text-align: center; padding: 6px 12px; order: -1; }
+  #end-panel { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(15, 24, 31, 0.96); text-align: center; padding: 12px; }
+  #title-panel h1 { margin: 0; font-size: 36px; letter-spacing: 4px; color: #f2c94c; }
+  #title-panel .tag { margin: 0; font-size: 15px; color: #eef1f5; }
+  .example { background: #1b2836; border: 1px solid #2c3f52; border-radius: 8px; padding: 6px 14px; font-size: 15px; line-height: 1.5; }
+  .example b { color: #4ade80; }
+  .example .arrow { color: #f2c94c; }
+  .rules-line { margin: 0; font-size: 12.5px; color: #93a1b3; max-width: 640px; line-height: 1.45; }
+  .big-button { font: inherit; font-size: 19px; font-weight: 800; padding: 8px 32px; border-radius: 8px; border: none; background: #f2c94c; color: #16222e; cursor: pointer; }
+  .prompt { margin: 0; font-size: 13px; color: #93a1b3; }
+  #end-panel h2 { margin: 0; font-size: 40px; color: #f2c94c; letter-spacing: 2px; }
+  #end-reason { margin: 0; font-size: 15px; color: #93a1b3; }
+  .summary { display: flex; gap: 26px; }
+  .summary .stat b { font-size: 28px; }
+  .summary .stat label { font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="hud">
+    <div class="logo">CHAINBREAK<span>WORD CHAIN BLITZ</span></div>
+    <div class="stat"><label>SCORE</label><b id="hud-score">0</b></div>
+    <div class="stat"><label>CHAIN</label><b id="hud-chain">0</b></div>
+    <div class="stat"><label>MULT</label><b id="hud-mult">×1.0</b></div>
+    <div class="stat timer"><label>TIME LEFT</label><div class="timerbar"><div id="timer-fill"></div></div><b id="hud-timer">12.0s</b></div>
+    <div class="stat"><label>LETTERS</label><b id="hud-letters">60 / 60</b></div>
+    <div class="stat"><label>BEST WORD</label><b id="hud-best">—</b></div>
+    <div class="stat"><label>WILD ★</label><b id="hud-wild">0</b></div>
+    <div class="stat"><label>BREAK</label><b id="hud-break">1</b></div>
+  </header>
+  <main id="main">
+    <section id="board">
+      <div id="next-rule">FIRST WORD — ANY LETTER GOES</div>
+      <div id="word-display"></div>
+      <div id="feedback" class="info">Type or click letters to spell a word, then Enter.</div>
+      <div id="rack"></div>
+      <div id="controls">
+        <button id="btn-submit">SUBMIT ⏎</button>
+        <button id="btn-clear">CLEAR</button>
+        <button id="btn-break">BREAK (B) ×1</button>
+        <span class="hint">Type letters · Enter submits · B breaks the chain</span>
+      </div>
+      <div id="title-panel">
+        <h1>CHAINBREAK</h1>
+        <p class="tag">WORD CHAIN BLITZ — every word starts with the last letter of the one before it.</p>
+        <div class="example"><b>CAT</b> 5 pts ×1.0 <span class="arrow">→</span> <b>TIGER</b> 9 pts ×1.5 <span class="arrow">→</span> <b>RABBIT</b> 20 pts ×2.0 <span class="arrow">→</span> <b>TALE</b> 10 pts ×2.5</div>
+        <p class="rules-line">7-letter rack · words of 3+ letters · 12 s a word, −0.5 s a link (min 6 s) · 60 letters a round · WILD ★ every 3 links · 1 BREAK a round</p>
+        <button class="big-button" id="btn-start">START</button>
+        <p class="prompt">Press Space or click START</p>
+      </div>
+      <div id="end-panel">
+        <h2>ROUND OVER</h2>
+        <p id="end-reason">The clock ran out.</p>
+        <div class="summary">
+          <div class="stat"><label>WORDS PLAYED</label><b id="end-words">0</b></div>
+          <div class="stat"><label>BEST WORD</label><b id="end-best-word">—</b></div>
+          <div class="stat"><label>LONGEST CHAIN</label><b id="end-longest">0</b></div>
+          <div class="stat"><label>FINAL SCORE</label><b id="end-score">0</b></div>
+          <div class="stat"><label>ALL-TIME BEST</label><b id="end-alltime">0</b></div>
+        </div>
+        <button class="big-button" id="btn-again">PLAY AGAIN</button>
+        <p class="prompt">Press Space or click PLAY AGAIN</p>
+      </div>
+    </section>
+    <aside id="side">
+      <div class="panel">
+        <h2>HOW TO PLAY</h2>
+        <ol>
+          <li>Spell a word from the 7-letter rack (click or type).</li>
+          <li>Next word must <b>START with the last letter</b> of the last word.</li>
+          <li>12 s a word — clock shrinks 0.5 s a link, min 6 s.</li>
+          <li>Score = letter values × multiplier (×1.0 → ×5.0).</li>
+          <li>Every 3-link chain earns a WILD ★ (any letter).</li>
+          <li>One BREAK a round (B): any word, rule ignored.</li>
+          <li>Round ends on timeout or when all 60 letters are played.</li>
+        </ol>
+        <p class="legend">★ WILD = any letter. Rare letters pay: Q 10 · Z 10 · J 8 · X 8 · K 5.</p>
+      </div>
+      <div class="panel" id="history-panel">
+        <h2>CHAIN HISTORY</h2>
+        <ol id="history"></ol>
+      </div>
+    </aside>
+  </main>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
